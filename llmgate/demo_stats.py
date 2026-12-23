@@ -16,6 +16,20 @@ from .redismeter import MeterUnavailable, RedisMeter
 # of multiplying commands against the free-tier quota.
 STATS_CACHE_TTL_S = 8.0
 
+# Every outcome the gateway can meter maps to exactly one bucket, so the
+# dashboard's numbers always add up to "requests". A status this table does not
+# know lands in "other" instead of quietly disappearing from the page - which is
+# how a dashboard ends up showing 12 requests and 8 accounted-for outcomes.
+STATUS_BUCKETS = {
+    "ok": "ok",
+    "rate_limited": "rate_limited",
+    "rate_limited_tokens": "rate_limited",
+    "scope_denied": "scope_denied",
+    "upstream_failed": "errors",
+    "stream_error": "errors",
+    "client_disconnected": "errors",
+}
+
 
 async def stats_payload(app) -> JSONResponse:
     """Aggregated demo counters. Public by design: provider and overall totals
@@ -34,14 +48,14 @@ async def stats_payload(app) -> JSONResponse:
             snap = await snap
     except MeterUnavailable:
         return JSONResponse({"ok": False, "error": "metering store unavailable"}, status_code=503)
-    totals = {"requests": 0, "ok": 0, "rate_limited": 0, "errors": 0,
+    totals = {"requests": 0, "ok": 0, "rate_limited": 0, "scope_denied": 0,
+              "errors": 0, "other": 0,
               "prompt_tokens": 0, "completion_tokens": 0, "cost_usd": 0.0}
     for u in snap.get("keys", {}).values():
         totals["requests"] += u.get("requests", 0)
-        totals["ok"] += u.get("status_ok", 0)
-        totals["rate_limited"] += u.get("status_rate_limited", 0) + u.get("status_rate_limited_tokens", 0)
-        totals["errors"] += (u.get("status_upstream_failed", 0) + u.get("status_stream_error", 0)
-                             + u.get("status_client_disconnected", 0))
+        for counter, n in u.items():
+            if counter.startswith("status_"):
+                totals[STATUS_BUCKETS.get(counter[7:], "other")] += n
         totals["prompt_tokens"] += u.get("prompt_tokens", 0)
         totals["completion_tokens"] += u.get("completion_tokens", 0)
         totals["cost_usd"] += u.get("cost_usd", 0.0)

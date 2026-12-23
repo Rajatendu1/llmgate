@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from .metering import Meter
 from .metrics import CONTENT_TYPE as METRICS_CONTENT_TYPE, render as render_metrics
 from .providers import ProviderError, estimate_prompt_tokens as _estimate_prompt_tokens, estimate_request_tokens as _estimate_request_tokens
@@ -73,6 +74,35 @@ estimate_request_tokens = _estimate_request_tokens
 
 def _err(status, msg, typ="gateway_error", headers=None):
     return JSONResponse({"error": {"message": msg, "type": typ}}, status_code=status, headers=headers)
+
+
+class ApiError(HTTPException):
+    """An HTTP error that carries the gateway's documented error `type`.
+
+    Raised from inside handlers (auth, scope checks) so the single exception
+    handler can answer in the one documented envelope. A plain HTTPException
+    would reach the same handler but with no type of its own, and the handler
+    would have to guess it from the status code - which is how the same
+    condition ends up with two different types on two code paths."""
+
+    def __init__(self, status_code: int, detail: str, err_type: str):
+        super().__init__(status_code, detail)
+        self.err_type = err_type
+
+
+def _error_type(status: int, detail) -> str:
+    """The documented `type` for an HTTP error that did not name one itself.
+
+    Clients branch on `type`, so every refusal the gateway can emit maps to a
+    stable value instead of a generic one. Framework-generated refusals (404
+    for an unrouted path, 405 for a wrong method) land here too, so they answer
+    in the same envelope as the API's own errors."""
+    detail = str(detail)
+    if status == 401:
+        return "auth_error"
+    if status == 403:
+        return "insufficient_scope" if detail.startswith("insufficient_scope") else "forbidden"
+    return {404: "not_found", 405: "method_not_allowed"}.get(status, "gateway_error")
 
 
 # Baseline headers on every response. The landing page sets its own CSP.
@@ -162,7 +192,15 @@ def create_app(router: Router, keys: dict[str, ApiKey], clock=time.monotonic,
         rid = request.headers.get("x-request-id", "")[:128].strip() or uuid.uuid4().hex
         request.state.rid = rid
         t0 = time.perf_counter()
-        resp = await call_next(request)
+        try:
+            resp = await call_next(request)
+        except Exception:
+            # An unhandled error must still answer in the documented envelope.
+            # Handled here rather than in an app-level handler so the response
+            # keeps the request id and baseline headers, and so the traceback
+            # is logged with the id a client can quote back.
+            log.exception("unhandled error rid=%s path=%s", rid, request.url.path)
+            resp = _err(500, "internal gateway error", "gateway_error")
         resp.headers["X-Request-ID"] = rid
         for h, v in SEC_HEADERS.items():
             resp.headers.setdefault(h, v)
@@ -223,7 +261,7 @@ def create_app(router: Router, keys: dict[str, ApiKey], clock=time.monotonic,
                 internal_identity is k for k in app.state.internal_chat_identities):
             return internal_identity
         if not authorization or not authorization.lower().startswith("bearer "):
-            raise HTTPException(401, "missing bearer token")
+            raise ApiError(401, "missing bearer token", "auth_error")
         token = authorization[7:].strip()
         # Stored keys may be plaintext (dev) or "sha256:<hex>" (at-rest hashing:
         # a leaked config/env dump then yields no usable key). Both compare in
@@ -245,16 +283,29 @@ def create_app(router: Router, keys: dict[str, ApiKey], clock=time.monotonic,
                 try:
                     claims = token_auth.verifier.verify(token)
                 except TokenError as e:
-                    raise HTTPException(401, f"invalid_token ({e})")
+                    raise ApiError(401, f"invalid_token ({e})", "auth_error")
                 if token_auth.required_scope not in claims.scope:
-                    raise HTTPException(403, f"insufficient_scope (missing {token_auth.required_scope})")
+                    raise ApiError(403, f"insufficient_scope (missing {token_auth.required_scope})",
+                                   "insufficient_scope")
                 return claims_to_apikey(claims, token_auth)
-            raise HTTPException(401, "invalid api key")
+            raise ApiError(401, "invalid api key", "auth_error")
         return found
 
-    @app.exception_handler(HTTPException)
     async def _h(_, exc):
-        return _err(exc.status_code, exc.detail, "auth_error" if exc.status_code == 401 else "gateway_error")
+        """One envelope for every HTTP refusal: the API's own errors, the
+        framework's 404/405, and anything else that raises an HTTPException.
+        A 401 also carries the RFC 7235 challenge header."""
+        typ = getattr(exc, "err_type", None) or _error_type(exc.status_code, exc.detail)
+        headers = dict(getattr(exc, "headers", None) or {})
+        if exc.status_code == 401:
+            headers.setdefault("WWW-Authenticate", "Bearer")
+        return _err(exc.status_code, exc.detail, typ, headers or None)
+
+    # Register for both classes: the lookup walks the MRO, and FastAPI installs
+    # its own handler for fastapi.HTTPException that would otherwise answer
+    # {"detail": ...} for anything raised as one.
+    for _cls in (HTTPException, StarletteHTTPException):
+        app.add_exception_handler(_cls, _h)
 
     @app.get("/healthz")
     async def healthz():
@@ -288,14 +339,20 @@ def create_app(router: Router, keys: dict[str, ApiKey], clock=time.monotonic,
 
     @app.get("/v1/models")
     async def models(authorization: str | None = Header(None)):
-        auth(authorization)
-        return {"object": "list", "data": [{"id": m, "object": "model"} for m in router.models()]}
+        k = auth(authorization)
+        # A scoped identity is listed only what it can actually call: a catalog
+        # that advertises models the same key is refused for turns discovery
+        # into a 403 the client could not have predicted.
+        ids = router.models()
+        if k.models is not None:
+            ids = [m for m in ids if m in k.models]
+        return {"object": "list", "data": [{"id": m, "object": "model"} for m in ids]}
 
     @app.get("/admin/usage")
     async def usage(authorization: str | None = Header(None)):
         k = auth(authorization)
         if not k.admin:
-            raise HTTPException(401, "admin key required")
+            raise ApiError(401, "admin key required", "auth_error")
         try:
             return await _snapshot()
         except MeterUnavailable:
@@ -309,7 +366,7 @@ def create_app(router: Router, keys: dict[str, ApiKey], clock=time.monotonic,
         `authorization` config), or expose it only on an internal network."""
         k = auth(authorization)
         if not k.admin:
-            raise HTTPException(401, "admin key required")
+            raise ApiError(401, "admin key required", "auth_error")
         refresh = getattr(meter, "refresh", None)  # shared backend: pull fleet counters first
         if refresh is not None:
             try:
@@ -372,7 +429,9 @@ def create_app(router: Router, keys: dict[str, ApiKey], clock=time.monotonic,
             return _err(400, "body must be JSON with 'model', non-empty 'messages' and boolean 'stream'",
                         "invalid_request", sth())
         if body["model"] not in router.models():
-            return _err(404, f"unknown model {body['model']}", "invalid_request", sth())
+            # 404 keeps its own type: an unknown model is a lookup miss the
+            # client can correct from /v1/models, not a malformed request.
+            return _err(404, f"unknown model {body['model']}", "model_not_found", sth())
         # Scoped token identities: the model allowlist is server-side config
         # (scope -> aliases), verified at request time. Static keys (None)
         # keep their full-envelope behaviour.

@@ -1,5 +1,5 @@
-# llmgate end-to-end demo - 2026-11-11 03:32:40 UTC
-# Python 3.10.12, uvicorn 0.54.0, port 8071
+# llmgate end-to-end demo - 2026-12-23 14:04:26 UTC
+# Python 3.10.12, uvicorn 0.54.0, port 8075
 # upstreams: simulated MockProvider fakes only; no real provider, no paid API calls
 
 # --- phase A: healthy gateway (sim-a primary, sim-b backup) ---
@@ -17,62 +17,70 @@ ok 11 - streaming completion 200
 ok 12 - stream carries SSE data frames
 ok 13 - stream terminates with [DONE]
 ok 14 - unknown model gets 404
-ok 15 - body without messages gets 400
-ok 16 - usage rejects a non-admin key
-ok 17 - usage answers the admin key
-ok 18 - usage meters both completed calls
-ok 19 - metrics rejects a non-admin key
-ok 20 - metrics answers the admin key
-ok 21 - metrics exposes request counters
-ok 22 - public demo stats answer 200
-ok 23 - demo stats show the metered traffic
+ok 15 - unknown model is typed model_not_found
+ok 16 - body without messages gets 400
+ok 17 - bad body answers in the error envelope
+ok 18 - unrouted path gets 404
+ok 19 - unrouted path answers in the error envelope
+ok 20 - wrong method gets 405
+ok 21 - wrong method answers in the error envelope
+ok 22 - 405 names the allowed method
+ok 23 - error responses still carry a request id
+ok 24 - usage rejects a non-admin key
+ok 25 - usage answers the admin key
+ok 26 - usage meters both completed calls
+ok 27 - metrics rejects a non-admin key
+ok 28 - metrics answers the admin key
+ok 29 - metrics exposes request counters
+ok 30 - public demo stats answer 200
+ok 31 - demo stats show the metered traffic
 
 # --- phase B: request rate limit (2 req/s, burst 4) ---
 # statuses over 8 rapid requests: 200 200 200 200 429 429 429 429
-ok 24 - burst admits the first requests
-ok 25 - excess requests get 429
-ok 26 - 429 carries Retry-After
+ok 32 - burst admits the first requests
+ok 33 - excess requests get 429
+ok 34 - 429 carries Retry-After
 
 # --- phase C: primary down - failover and circuit breaker ---
-ok 27 - clients still get 200 with the primary down
-ok 28 - backup sim-b serves all of them
-ok 29 - breaker for sim-a is open
-ok 30 - breaker for sim-b stays closed
-ok 31 - breaker gauge shows sim-a open
-ok 32 - usage shows the backup serving
+ok 35 - clients still get 200 with the primary down
+ok 36 - backup sim-b serves all of them
+ok 37 - breaker for sim-a is open
+ok 38 - breaker for sim-b stays closed
+ok 39 - breaker gauge shows sim-a open
+ok 40 - usage shows the backup serving
 
 # --- phase D: token rate limit (5 tokens/s, burst 10) ---
-ok 33 - 30-token prompt exceeds the 10-token bucket
-ok 34 - token 429 explains the estimate
-ok 35 - token 429 carries Retry-After
-ok 36 - small prompt still passes
-ok 37 - max_tokens counts toward the admission estimate
-ok 38 - a modest max_tokens still passes
+ok 41 - 30-token prompt exceeds the 10-token bucket
+ok 42 - token 429 explains the estimate
+ok 43 - token 429 carries Retry-After
+ok 44 - small prompt still passes
+ok 45 - max_tokens counts toward the admission estimate
+ok 46 - a modest max_tokens still passes
 
 # --- phase E: cost metering (simulated list prices) ---
-ok 39 - priced chat completion 200
-ok 40 - usage carries an estimated cost
-ok 41 - cost matches the price table
-ok 42 - metrics exposes the cost counter
-ok 43 - visitor try served
-ok 44 - visitor try reports the actual provider
-ok 45 - visitor try exposes no key material
-ok 46 - public request log answers 200
-ok 47 - request log recorded the visitor try
-ok 48 - request log labels the serving mode
-ok 49 - request log reports real latency and attempts
-ok 50 - request log carries no prompt content or key material
-ok 51 - real-model try degrades cleanly with no real provider
-ok 52 - real-model try error carries no key material
-ok 53 - backup-model try degrades cleanly with no backup route
-ok 54 - backup-model try error carries no key material
-ok 55 - visitor try accepts a custom prompt on the simulated route
-ok 56 - self-serve key mints with the vg_ prefix
-ok 57 - minted key serves the simulated route
-ok 58 - unknown minted-shape key is rejected
-ok 59 - injected 500 fails over to the backup provider
-ok 60 - fault header rejected for a static key
-ok 61 - own-key usage reads back the minted key's traffic
+ok 47 - priced chat completion 200
+ok 48 - usage carries an estimated cost
+ok 49 - cost matches the price table
+ok 50 - metrics exposes the cost counter
+ok 51 - visitor try served
+ok 52 - visitor try reports the actual provider
+ok 53 - visitor try exposes no key material
+ok 54 - public request log answers 200
+ok 55 - request log recorded the visitor try
+ok 56 - request log labels the serving mode
+ok 57 - request log reports real latency and attempts
+ok 58 - request log carries no prompt content or key material
+ok 59 - real-model try degrades cleanly with no real provider
+ok 60 - real-model try error carries no key material
+ok 61 - backup-model try degrades cleanly with no backup route
+ok 62 - backup-model try error carries no key material
+ok 63 - visitor try accepts a custom prompt on the simulated route
+ok 64 - self-serve key mints with the vg_ prefix
+ok 65 - minted key serves the simulated route
+ok 66 - unknown minted-shape key is rejected
+ok 67 - injected 500 fails over to the backup provider
+ok 68 - fault header rejected for a static key
+ok 69 - own-key usage reads back the minted key's traffic
 
-1..61
-# E2E PASS: all 61 checks
+1..69
+# E2E PASS: all 69 checks

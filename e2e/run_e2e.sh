@@ -90,8 +90,22 @@ main() {
 
   req POST /v1/chat/completions demo-key '{"model":"nope","messages":[{"role":"user","content":"hi"}]}'
   check "unknown model gets 404" 404 "$CODE"
+  check "unknown model is typed model_not_found" model_not_found "$(jget "$BODY_FILE" "d['error']['type']")"
   req POST /v1/chat/completions demo-key '{"model":"gpt-sim"}'
   check "body without messages gets 400" 400 "$CODE"
+  check "bad body answers in the error envelope" invalid_request "$(jget "$BODY_FILE" "d['error']['type']")"
+
+  # The documented envelope covers the refusals the framework makes too, not
+  # only the API's own errors: an unrouted path and a wrong method used to
+  # answer {"detail": ...}, which a client branching on error.type cannot read.
+  req GET /nope demo-key
+  check "unrouted path gets 404" 404 "$CODE"
+  check "unrouted path answers in the error envelope" not_found "$(jget "$BODY_FILE" "d['error']['type']")"
+  req GET /v1/chat/completions demo-key
+  check "wrong method gets 405" 405 "$CODE"
+  check "wrong method answers in the error envelope" method_not_allowed "$(jget "$BODY_FILE" "d['error']['type']")"
+  check "405 names the allowed method" POST "$(hdr allow)"
+  check "error responses still carry a request id" yes "$(yn grep -qi '^x-request-id:' "$TMPD/h")"
 
   req GET /admin/usage demo-key
   check "usage rejects a non-admin key" 401 "$CODE"
