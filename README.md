@@ -43,6 +43,37 @@ reference.
 
 The local demo uses simulated providers. See examples.config.json and docs/DEPLOYMENT.md for configuration. Real upstreams require your own credentials; do not commit secrets. Ambiguous-failure failover is off by default; enabling it can duplicate generation or charges.
 
+## Errors
+Every API refusal answers in one JSON envelope, whichever layer produced it:
+
+```json
+{"error": {"message": "invalid api key", "type": "auth_error"}}
+```
+
+`type` is the stable value to branch on. `message` is for humans and can change.
+
+| Status | `type` | When |
+| --- | --- | --- |
+| 400 | `invalid_request` | body is not JSON, is not `{model, messages, stream}`, or carries a malformed `Idempotency-Key` or `X-Simulate-Failure` |
+| 401 | `auth_error` | missing, malformed or unknown bearer token (also sends `WWW-Authenticate: Bearer`) |
+| 403 | `insufficient_scope` | the key or scoped token may not use that model |
+| 403 | `forbidden` | any other authorization refusal |
+| 404 | `model_not_found` | the model alias is not served here; compare with `GET /v1/models` |
+| 404 | `not_found` | no route at that path |
+| 405 | `method_not_allowed` | wrong method for that path (the `Allow` header names the right one) |
+| 413 | `invalid_request` | request body over the 1 MB limit |
+| 429 | `rate_limit_error` | request or token budget exhausted; `Retry-After` says for how long |
+| 500 | `gateway_error` | an unhandled gateway error (the detail goes to the server log, not the response) |
+| 502 | `gateway_error` | no upstream provider could serve the request |
+| 503 | `rate_limiter_unavailable`, `metering_unavailable` | the shared store is unreachable; `Retry-After` is set |
+
+Every response, errors included, carries `X-Request-ID` (the caller's own
+`X-Request-ID` echoed back, or a generated one) and `Server-Timing` with the
+auth, admission, routing, provider and metering spans. `GET /v1/models` lists
+only the models the calling key can actually use. The `/demo/*` endpoints on the
+public demo are not part of this API contract and answer
+`{"ok": false, "error": "..."}`.
+
 ## Verification
 The November 11, 2026 Redis-settlement maintenance candidate passed 274 pytest
 cases, 61 local end-to-end HTTP checks, and JavaScript smoke checks in both
@@ -54,6 +85,12 @@ These are dated local results, not a claim that every future commit passes.
 See [GitHub Actions](https://github.com/Rajatendu1/llmgate/actions) for hosted
 results at a particular head. The benchmarks use simulated providers and are
 not capacity claims. Optional real-provider tests skip without credentials.
+
+December 23, 2026, the error-contract change (one JSON envelope for every
+refusal, a scope-aware `GET /v1/models`, dashboard totals that add up, and
+config errors reported in one line instead of a traceback) passed 326 pytest
+cases, 69 local end-to-end HTTP checks and the JavaScript smoke gate in both
+modes. `e2e/E2E_TRANSCRIPT.txt` is that run.
 
 ## How llmgate uses Actas
 

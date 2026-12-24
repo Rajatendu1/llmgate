@@ -359,6 +359,7 @@ h2, .panel { opacity: 0; transform: translateY(14px); transition: opacity .55s e
   <div class="counter"><div class="v" id="c-req">-</div><div class="l">requests</div></div>
   <div class="counter"><div class="v" id="c-ok">-</div><div class="l">completed</div></div>
   <div class="counter"><div class="v" id="c-lim">-</div><div class="l">rate limited</div></div>
+  <div class="counter"><div class="v" id="c-den">-</div><div class="l">scope denied</div></div>
   <div class="counter"><div class="v" id="c-err">-</div><div class="l">errors</div></div>
   <div class="counter"><div class="v" id="c-tok">-</div><div class="l">tokens</div></div>
   <div class="counter"><div class="v" id="c-cost">-</div><div class="l">est. cost (simulated)</div></div>
@@ -539,6 +540,7 @@ function render(j) {
   setNum('c-req', t.requests, fmtInt);
   setNum('c-ok', t.ok, fmtInt);
   setNum('c-lim', t.rate_limited, fmtInt);
+  setNum('c-den', t.scope_denied, fmtInt);
   setNum('c-err', t.errors, fmtInt);
   setNum('c-tok', t.prompt_tokens + t.completion_tokens, fmtInt);
   setNum('c-cost', t.cost_usd, fmtCost);

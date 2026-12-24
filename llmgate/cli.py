@@ -4,6 +4,21 @@ Real upstream routes activate only when their required environment credential
 is set (see docs/DEPLOYMENT.md); secrets never live in the config itself.
 """
 import argparse
+import json
+import sys
+
+
+def _config_error(exc: BaseException, path: str) -> str:
+    """One readable line for a config the gateway cannot boot from.
+
+    A traceback here is noise: the operator passed a file, and the useful
+    information is which file and which line or variable is wrong."""
+    if isinstance(exc, json.JSONDecodeError):
+        return (f"{path}: invalid JSON at line {exc.lineno} column {exc.colno}: {exc.msg}")
+    if isinstance(exc, KeyError) and exc.args:
+        return (f"{path}: required environment variable {exc.args[0]} is not set "
+                f"(the config names it as keys_env or a provider credential)")
+    return f"{path}: {exc}"
 
 
 def main(argv=None) -> None:
@@ -30,7 +45,14 @@ def main(argv=None) -> None:
         # Imported here so `llmgate --help` stays light.
         import uvicorn
         from .config import build_app
-        app = build_app(args.config)
+        try:
+            app = build_app(args.config)
+        except (OSError, ValueError, KeyError) as e:
+            # Exit non-zero with one line, the way a CLI should fail. A
+            # traceback would bury the actual problem (a malformed config or a
+            # missing key variable) and read like a crash in the gateway.
+            print(f"llmgate: cannot start: {_config_error(e, args.config)}", file=sys.stderr)
+            raise SystemExit(2) from None
         uvicorn.run(app, host=args.host, port=args.port)
 
 
